@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/carlhye/Samsung-Legacy-Local/compare/v0.6.0...v0.7.0) (2026-12-08)
+
+
+### Features
+
+* ship brand icon/logo in the integration ([3544ce0](https://github.com/carlhye/Samsung-Legacy-Local/commit/3544ce08873b3fcc5e36977c7c00c84bdc8f0cb2))
+* ship brand icon/logo in the integration ([23764b2](https://github.com/carlhye/Samsung-Legacy-Local/commit/23764b25045bf03b738079e0d0e6ad3911842650))
+
 ## [0.6.0](https://github.com/carlhye/HASS-Samsung-Dongle-Local/compare/v0.5.0...v0.6.0) (2026-12-03)
 
 
