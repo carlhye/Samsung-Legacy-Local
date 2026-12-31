@@ -194,10 +194,10 @@ async def test_oven_door_and_alarm(hass: HomeAssistant, mock_client) -> None:
 
 
 async def test_oven_probe(hass: HomeAssistant, mock_client) -> None:
-    """The meat probe surfaces only once the oven reports it connected.
+    """The meat probe reads only once the oven reports it connected.
 
-    Disconnected: the `probe` connectivity sensor reads off and no probe
-    temperature exists. Connected: the sensor flips on and the probe's
+    Disconnected: the `probe` connectivity sensor reads off and the probe
+    temperature is unknown. Connected: the sensor flips on and the probe's
     current/target core temperature appear from the second Temperatures entry.
     """
     mock_client.get_device.return_value = SAMPLE_OVEN
@@ -208,10 +208,8 @@ async def test_oven_probe(hass: HomeAssistant, mock_client) -> None:
     probe = ent_reg.async_get_entity_id("binary_sensor", DOMAIN, f"{OVEN_UUID}_probe")
     assert probe is not None
     assert hass.states.get(probe).state == "off"
-    assert (
-        ent_reg.async_get_entity_id("sensor", DOMAIN, f"{OVEN_UUID}_probe_temperature")
-        is None
-    )
+    pt = ent_reg.async_get_entity_id("sensor", DOMAIN, f"{OVEN_UUID}_probe_temperature")
+    assert hass.states.get(pt).state == "unknown"
 
     mock_client.get_device.return_value = SAMPLE_OVEN_PROBE
     entry = hass.config_entries.async_entries(DOMAIN)[0]
@@ -219,7 +217,6 @@ async def test_oven_probe(hass: HomeAssistant, mock_client) -> None:
     await hass.async_block_till_done()
 
     assert hass.states.get(probe).state == "on"
-    pt = ent_reg.async_get_entity_id("sensor", DOMAIN, f"{OVEN_UUID}_probe_temperature")
     assert hass.states.get(pt).state == "26.0"
     ptt = ent_reg.async_get_entity_id(
         "sensor", DOMAIN, f"{OVEN_UUID}_probe_target_temperature"
@@ -229,6 +226,54 @@ async def test_oven_probe(hass: HomeAssistant, mock_client) -> None:
     # The auto-cook program is surfaced as Samsung's recipe code.
     recipe_id = ent_reg.async_get_entity_id("sensor", DOMAIN, f"{OVEN_UUID}_recipe")
     assert hass.states.get(recipe_id).state == "46.1.5"
+
+
+async def test_oven_probe_plugged_in_after_setup(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """Probe readings appear on the next poll, without reloading the entry."""
+    mock_client.get_device.return_value = SAMPLE_OVEN
+    entry = await _setup(hass, OVEN_HOST, OVEN_UUID, OVEN_TOKEN)
+    ent_reg = er.async_get(hass)
+    current = ent_reg.async_get_entity_id(
+        "sensor", DOMAIN, f"{OVEN_UUID}_probe_temperature"
+    )
+    target = ent_reg.async_get_entity_id(
+        "sensor", DOMAIN, f"{OVEN_UUID}_probe_target_temperature"
+    )
+    assert current is not None
+    assert target is not None
+    assert hass.states.get(current).state == "unknown"
+    assert hass.states.get(target).state == "unknown"
+
+    mock_client.get_device.return_value = SAMPLE_OVEN_PROBE
+    await hass.data[DOMAIN][entry.entry_id].async_refresh()
+    await hass.async_block_till_done()
+    reading = SAMPLE_OVEN_PROBE["Temperatures"][1]
+    assert float(hass.states.get(current).state) == reading["current"]
+    assert float(hass.states.get(target).state) == reading["desired"]
+
+    mock_client.get_device.return_value = SAMPLE_OVEN
+    await hass.data[DOMAIN][entry.entry_id].async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(current).state == "unknown"
+    assert hass.states.get(target).state == "unknown"
+
+
+async def test_no_probe_sensors_without_a_probe_socket(
+    hass: HomeAssistant, mock_client
+) -> None:
+    """An oven that advertises no meatprobe flag gets no probe sensors."""
+    mock_client.get_device.return_value = {
+        **SAMPLE_OVEN,
+        "Mode": {**SAMPLE_OVEN["Mode"], "options": ["Popup_Off"]},
+    }
+    await _setup(hass, OVEN_HOST, OVEN_UUID, OVEN_TOKEN)
+    ent_reg = er.async_get(hass)
+    for key in ("probe_temperature", "probe_target_temperature"):
+        assert (
+            ent_reg.async_get_entity_id("sensor", DOMAIN, f"{OVEN_UUID}_{key}") is None
+        )
 
 
 async def test_oven_recipe_and_target_blank_when_idle(
