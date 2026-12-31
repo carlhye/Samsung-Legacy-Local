@@ -186,7 +186,7 @@ out of the shared `Washer` block:
   `meatprobe_disconnected` flag in `Mode.options` (hardware detection of the cavity jack). When a
   probe is connected the oven adds a second `Temperatures` entry (`id` `"1"`), surfaced as **Probe
   temperature** (the food's core temperature) and **Probe target temperature** (what the program is
-  cooking to). Both stay absent until a probe is plugged in, and the recipe and probe target read
+  cooking to). Both read `unknown` until a probe is plugged in, and the recipe and probe target read
   only while a cycle is running (the oven keeps the last values sticky after a stop). Verified live
   against an NV9900J roast program.
 

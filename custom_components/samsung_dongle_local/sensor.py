@@ -108,13 +108,27 @@ def _probe_temperature(device: dict[str, Any]) -> dict[str, Any]:
     """The meat/temperature probe reading, or ``{}``.
 
     The cavity is ``Temperatures`` id ``"0"``; a connected probe appears as a
-    further entry. Returns the first non-cavity entry so the probe sensor stays
-    absent until the probe is actually plugged in.
+    further entry. Returns the first non-cavity entry, so the probe sensors read
+    unknown while no probe is plugged in.
     """
     for temperature in device.get("Temperatures") or []:
         if str(temperature.get("id")) != "0":
             return temperature
     return {}
+
+
+def _has_probe_socket(device: dict[str, Any]) -> bool:
+    """Whether the oven can take a probe, plugged in right now or not.
+
+    Entities are only created at setup, so keying the probe sensors on a live
+    reading left them missing when the probe was plugged in later. The
+    ``meatprobe_*`` flag is present either way; the ``probe`` binary sensor
+    uses the same rule. A reading without the flag still counts.
+    """
+    options = (device.get("Mode") or {}).get("options") or []
+    return any(option.startswith("meatprobe") for option in options) or bool(
+        _probe_temperature(device)
+    )
 
 
 SENSORS: tuple[DongleSensorDescription, ...] = (
@@ -232,10 +246,10 @@ SENSORS: tuple[DongleSensorDescription, ...] = (
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
-        # The food/core temperature from an inserted probe. Absent until the
-        # oven reports a probe reading (see also the `probe` connectivity sensor).
+        # The food/core temperature from an inserted probe. Unknown while no
+        # probe is plugged in (see also the `probe` connectivity sensor).
         value_fn=lambda _op, _a, d: _probe_temperature(d).get("current"),
-        exists_fn=lambda _op, _a, d: "current" in _probe_temperature(d),
+        exists_fn=lambda _op, _a, d: _has_probe_socket(d),
     ),
     DongleSensorDescription(
         key="probe_target_temperature",
@@ -247,7 +261,7 @@ SENSORS: tuple[DongleSensorDescription, ...] = (
         value_fn=lambda _op, _a, d: (
             _probe_temperature(d).get("desired") if _is_cooking(d) else None
         ),
-        exists_fn=lambda _op, _a, d: "desired" in _probe_temperature(d),
+        exists_fn=lambda _op, _a, d: _has_probe_socket(d),
     ),
     DongleSensorDescription(
         key="mode",
