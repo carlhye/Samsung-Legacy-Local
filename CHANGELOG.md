@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/carlhye/Samsung-Legacy-Local/compare/v0.7.0...v0.8.0) (2026-12-31)
+
+
+### Features
+
+* add a live notification blueprint for the meat probe ([56ca15f](https://github.com/carlhye/Samsung-Legacy-Local/commit/56ca15f1cfc303a954a8e9c216be3490a466323e))
+* add a live notification blueprint for the meat probe ([7bb7516](https://github.com/carlhye/Samsung-Legacy-Local/commit/7bb75167ff02f42914bc4803bd9ec7cf5350ac2d))
+
+
+### Bug Fixes
+
+* create probe sensors even when no probe is plugged in ([88e37b0](https://github.com/carlhye/Samsung-Legacy-Local/commit/88e37b0d59ab6eeb0574bf6709ce2e9c08b3d630))
+* create probe sensors even when no probe is plugged in ([3f15d80](https://github.com/carlhye/Samsung-Legacy-Local/commit/3f15d803b02bf2f4b5ee0bb185604acca47e2a78))
+
 ## [0.7.0](https://github.com/carlhye/Samsung-Legacy-Local/compare/v0.6.0...v0.7.0) (2026-12-08)
 
 
