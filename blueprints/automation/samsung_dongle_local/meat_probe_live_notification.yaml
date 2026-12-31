@@ -1,0 +1,363 @@
+blueprint:
+  name: Samsung oven - meat probe live notification
+  description: >-
+    A live notification on your phone while the oven cooks to a meat probe
+    target: current and target temperature, and a progress bar. When the target
+    is reached you get an alert with sound, and the live notification turns into
+    a "done" message that clears itself.
+
+    Create one automation per phone. No helpers are needed.
+  domain: automation
+  source_url: https://github.com/carlhye/Samsung-Legacy-Local/blob/main/blueprints/automation/samsung_dongle_local/meat_probe_live_notification.yaml
+  homeassistant:
+    min_version: "2025.6.0"
+  input:
+    oven:
+      name: Oven
+      icon: mdi:stove
+      input:
+        probe_temperature:
+          name: Probe temperature
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        probe_target:
+          name: Probe target temperature
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: temperature
+        probe_connected:
+          name: Probe
+          description: On while the probe is plugged in.
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                  device_class: connectivity
+        oven_running:
+          name: Running
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                  device_class: running
+    recipient:
+      name: Recipient
+      icon: mdi:cellphone
+      input:
+        phone:
+          name: Phone
+          description: A phone with the Home Assistant companion app.
+          selector:
+            device:
+              filter:
+                - integration: mobile_app
+        person:
+          name: Only while this person is home (optional)
+          description: Leave empty to always notify.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: person
+    settings:
+      name: Settings
+      icon: mdi:cog
+      collapsed: true
+      input:
+        notification_title:
+          name: Title
+          default: Oven
+          selector:
+            text:
+        notification_tag:
+          name: Notification tag
+          description: Must be unique if you have more than one oven.
+          default: samsung_oven_probe
+          selector:
+            text:
+        critical:
+          name: Critical alert
+          description: On iPhone, play the sound even when the phone is silenced.
+          default: true
+          selector:
+            boolean:
+        sound:
+          name: Alert sound (iPhone)
+          default: default
+          selector:
+            text:
+        volume:
+          name: Alert volume (iPhone, critical only)
+          default: 0.5
+          selector:
+            number:
+              min: 0
+              max: 1
+              step: 0.1
+        clear_alert_after:
+          name: Remove the alert after
+          description: >-
+            Leave at least 20 seconds, or a slow phone may remove the alert
+            before it has played the sound.
+          default:
+            seconds: 30
+          selector:
+            duration:
+        clear_done_after:
+          name: Remove the done message after
+          default:
+            minutes: 15
+          selector:
+            duration:
+
+mode: single
+max_exceeded: silent
+
+variables:
+  temperature_id: !input probe_temperature
+  target_id: !input probe_target
+  probe_id: !input probe_connected
+  running_id: !input oven_running
+  person_id: !input person
+  name: !input notification_title
+  tag: !input notification_tag
+  critical: !input critical
+  sound: !input sound
+  volume: !input volume
+
+triggers:
+  - trigger: state
+    entity_id:
+      - !input probe_temperature
+      - !input probe_target
+    not_to:
+      - unavailable
+      - unknown
+  - trigger: homeassistant
+    event: start
+    id: start
+  - trigger: event
+    event_type: automation_reloaded
+
+actions:
+  - alias: Let every value from the same poll land
+    delay:
+      seconds: 1
+  - variables:
+      goal: >-
+        {{ states(target_id) | float(0)
+           if is_state(running_id, 'on') and is_state(probe_id, 'on') else 0 }}
+      temp: "{{ states(temperature_id) | float(9999) }}"
+      start_temp: "{{ temp }}"
+      unit: "{{ state_attr(temperature_id, 'unit_of_measurement') or '°C' }}"
+      last_goal: "{{ goal }}"
+      last_sent_temp: -999
+      last_sent_at: 0
+      shown: false
+      outcome: ""
+  - alias: Home Assistant restarted with no cook on - clear anything left behind
+    if:
+      - condition: trigger
+        id: start
+      - "{{ not 0 < goal or temp >= goal }}"
+    then:
+      - &clear_tile
+        domain: mobile_app
+        type: notify
+        device_id: !input phone
+        message: clear_notification
+        data:
+          tag: "{{ tag }}"
+        continue_on_error: true
+  - condition: template
+    value_template: "{{ goal > 0 and temp < goal }}"
+
+  - alias: Follow the cook
+    repeat:
+      sequence:
+        - variables:
+            live: >-
+              {{ states(target_id) | float(0)
+                 if is_state(running_id, 'on') and is_state(probe_id, 'on') else 0 }}
+            has_temp: "{{ is_number(states(temperature_id)) }}"
+            temp: "{{ states(temperature_id) | float(temp) }}"
+            last_goal: "{{ goal }}"
+            # The oven drops its target in the same poll as it stops, so keep
+            # the last valid one.
+            goal: "{{ live if live > 0 else goal }}"
+            home: "{{ not person_id or is_state(person_id, 'home') }}"
+            gone: >-
+              {% set ns = namespace(gone=false) %}
+              {% for e in [running_id, probe_id] if not is_state(e, 'on') %}
+                {% if states[e] is none
+                      or (now() - states[e].last_changed).total_seconds() > 85 %}
+                  {% set ns.gone = true %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.gone }}
+            # The oven can stop itself while the last reading is still a degree
+            # or two short. A lowered target ends the cook without an alert.
+            outcome: >-
+              {% if has_temp and temp >= goal %}
+                {{ 'reached' if goal >= last_goal else 'ended' }}
+              {% elif has_temp and is_state(running_id, 'off')
+                    and is_state(probe_id, 'on') and temp >= goal - 2 %}
+                reached
+              {% elif gone %}
+                ended
+              {% endif %}
+            # Phones throttle live updates: one every 10 minutes, and every
+            # 2 degrees for the last 5.
+            due: >-
+              {{ not shown or goal != last_goal
+                 or now().timestamp() - last_sent_at >= 595
+                 or (temp >= goal - 5 and temp >= last_sent_temp + 2) }}
+        - choose:
+            - alias: Left home - clear the notification
+              conditions: "{{ outcome == '' and shown and not home }}"
+              sequence:
+                - *clear_tile
+                - variables:
+                    shown: false
+            - alias: Send or update the notification
+              conditions: "{{ outcome == '' and home and live > 0 and has_temp and due }}"
+              sequence:
+                - variables:
+                    percent: >-
+                      {{ ([0, [100, (temp - start_temp)
+                         / ([goal - start_temp, 1] | max) * 100] | min] | max)
+                         | round(0) | int }}
+                    shown: true
+                    last_sent_temp: "{{ temp }}"
+                    last_sent_at: "{{ now().timestamp() }}"
+                - domain: mobile_app
+                  type: notify
+                  device_id: !input phone
+                  title: "{{ name }}"
+                  message: "{{ temp | round(0) | int }} {{ unit }} of {{ goal | round(0) | int }} {{ unit }}"
+                  data:
+                    tag: "{{ tag }}"
+                    live_update: true
+                    silent: true
+                    critical_text: "{{ percent }}%"
+                    # Counts down what is left: this is how iOS fills the bar up.
+                    progress: "{{ 100 - percent }}"
+                    progress_max: 100
+                    progress_bar_direction: decreasing
+                    notification_icon: mdi:thermometer-probe
+                    notification_icon_color: "#00BCD4"
+                    progress_bar_color: "#00BCD4"
+                  continue_on_error: true
+        - if: "{{ outcome == '' }}"
+          then:
+            - wait_for_trigger:
+                - trigger: state
+                  entity_id:
+                    - !input probe_temperature
+                    - !input probe_target
+                    - !input probe_connected
+                    - !input oven_running
+                  to:
+                - trigger: state
+                  entity_id: !input person
+                  to:
+              # Until the next update is due, or 90 s when the oven or probe has
+              # just gone off: a single missed poll does not end the cook.
+              timeout:
+                seconds: >-
+                  {% if not (is_state(running_id, 'on') and is_state(probe_id, 'on')) %}
+                    90
+                  {% elif shown %}
+                    {{ [600 - (now().timestamp() - last_sent_at), 5] | max | round(0) | int }}
+                  {% else %}
+                    600
+                  {% endif %}
+              continue_on_timeout: true
+            - delay:
+                seconds: 1
+      until: "{{ outcome != '' }}"
+
+  - alias: Ended before the target - clear the notification
+    if: "{{ outcome == 'ended' }}"
+    then:
+      - *clear_tile
+      - stop: The cook ended before the target
+
+  - alias: Target reached
+    if: "{{ not person_id or is_state(person_id, 'home') }}"
+    then:
+      - domain: mobile_app
+        type: notify
+        device_id: !input phone
+        title: "{{ name }}"
+        message: "The meat probe has reached {{ goal | round(0) | int }} {{ unit }}"
+        data:
+          tag: "{{ tag }}_alert"
+          push:
+            sound:
+              name: "{{ sound }}"
+              critical: "{{ 1 if critical else 0 }}"
+              volume: "{{ volume }}"
+        continue_on_error: true
+      - alias: Keep the two pushes apart
+        delay:
+          seconds: 10
+      - domain: mobile_app
+        type: notify
+        device_id: !input phone
+        title: "{{ name }} done"
+        message: "{{ goal | round(0) | int }} {{ unit }} reached at {{ now().strftime('%H:%M') }}"
+        data:
+          tag: "{{ tag }}"
+          live_update: true
+          silent: true
+          critical_text: Done
+          progress: 0
+          progress_max: 100
+          progress_bar_direction: decreasing
+          notification_icon: mdi:check-circle
+          notification_icon_color: "#4CAF50"
+          progress_bar_color: "#4CAF50"
+        continue_on_error: true
+      - delay: !input clear_alert_after
+      - domain: mobile_app
+        type: notify
+        device_id: !input phone
+        message: clear_notification
+        data:
+          tag: "{{ tag }}_alert"
+        continue_on_error: true
+    else:
+      - *clear_tile
+
+  # Stay in this run until the cook is over, so a reading that wobbles around
+  # the target does not alert twice. A raised target or a much colder probe is a
+  # new cook: the next reading starts it.
+  - alias: Leave the done message up for a while
+    wait_template: >-
+      {{ is_state(running_id, 'on') and is_state(probe_id, 'on')
+         and is_number(states(temperature_id))
+         and states(temperature_id) | float < states(target_id) | float(0)
+         and (states(target_id) | float(0) > goal
+              or states(temperature_id) | float < goal - 10) }}
+    timeout: !input clear_done_after
+    continue_on_timeout: true
+  - if: "{{ not wait.completed }}"
+    then:
+      - *clear_tile
+      - alias: Wait until the oven stops, the probe is out or a new cook starts
+        wait_template: >-
+          {{ (is_state(running_id, 'on') and is_state(probe_id, 'on')
+              and is_number(states(temperature_id))
+              and states(temperature_id) | float < states(target_id) | float(0)
+              and (states(target_id) | float(0) > goal
+                   or states(temperature_id) | float < goal - 10))
+             or (not is_state(running_id, 'on')
+                 and (now() - states[running_id].last_changed).total_seconds() > 85)
+             or (not is_state(probe_id, 'on')
+                 and (now() - states[probe_id].last_changed).total_seconds() > 85) }}
