@@ -206,6 +206,24 @@ exactly the hardware stranded by Samsung's **SmartThings cloud API becoming paid
 the cloud `smartthings` integration stops, but the local 8888 API keeps working with no account at
 all.
 
+### Live notification for the meat probe
+
+A blueprint puts the cook on your phone: current and target temperature with a progress bar, then an
+alert with sound when the target is reached. It needs no helpers. Create one automation per phone.
+
+[![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fcarlhye%2FSamsung-Legacy-Local%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsamsung_dongle_local%2Fmeat_probe_live_notification.yaml)
+
+- The bar starts at the probe's temperature when the cook starts and is full at the target.
+- Phones throttle live updates, so it updates every 10 minutes, and every 2 degrees for the last 5.
+- If the oven stops itself within 2 degrees of the target, that counts as done.
+- If the oven is switched off or the probe is out for 90 seconds before the target, the notification
+  is removed without an alert.
+- Optionally, it only notifies while a chosen person is home.
+- After a Home Assistant restart mid-cook it carries on, with the bar starting over.
+
+Requires Home Assistant 2025.6 or newer and the companion app. The sound settings are for iPhone; on
+Android the alert is an ordinary notification.
+
 ## How the protocol works
 
 Authentication is two independent gates:
